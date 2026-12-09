@@ -1,0 +1,45 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip project
+        run: |
+          for z in *.zip; do unzip -o "$z" -d proj; done
+          D=$(dirname "$(find proj -name settings.gradle.kts | head -n1)")
+          echo "PROJECT_DIR=$D" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Accept SDK licenses
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Build
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          gradle assembleDebug --no-daemon --console=plain > build.log 2>&1 || echo "FAILED" > failed.flag
+          ls failed.flag 2>/dev/null && exit 1 || exit 0
+
+      - name: Report errors
+        if: failure()
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          MSG=$(grep -E "^e: |What went wrong|Could not|error:" -A3 build.log | head -30 | sed 's#file:///[^ ]*/##' | tr '\n' '|')
+          echo "::error title=Build errors::$MSG"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LumaPlayer-apk
+          path: proj/**/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
